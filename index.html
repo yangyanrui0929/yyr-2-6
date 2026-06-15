@@ -90,6 +90,7 @@
                     <button class="tab-btn" data-tab="qa">❓ 听众问答</button>
                     <button class="tab-btn" data-tab="repair">🔧 设备维修</button>
                     <button class="tab-btn" data-tab="rumor">🚫 谣言压制</button>
+                    <button class="tab-btn" data-tab="liveline">📞 实时连线</button>
                     <button class="tab-btn" data-tab="settlement">📊 结算记录</button>
                 </div>
 
@@ -160,6 +161,24 @@
                             <h4>压制谣言</h4>
                             <select id="rumorToSuppress"></select>
                             <button id="suppressRumorBtn" class="btn btn-warning">发布澄清</button>
+                        </div>
+                    </div>
+
+                    <div id="liveline" class="tab-pane">
+                        <h3>📞 居民热线</h3>
+                        <div class="liveline-header">
+                            <div class="liveline-info">
+                                <span>今日剩余连线次数: <strong id="liveLineCount">3</strong></span>
+                                <span class="liveline-hint">每次连线都需要消耗电力和精力</span>
+                            </div>
+                            <button id="startLiveLineBtn" class="btn btn-primary">📞 接通热线</button>
+                        </div>
+                        
+                        <div class="liveline-records">
+                            <h4>📋 连线记录</h4>
+                            <div id="liveLineRecords" class="records-list">
+                                <p class="empty-hint">暂无连线记录</p>
+                            </div>
                         </div>
                     </div>
 
@@ -236,6 +255,75 @@
                 <p id="modalText">事件内容</p>
                 <div id="modalEffects" class="modal-effects"></div>
                 <button id="modalCloseBtn" class="btn btn-primary">确定</button>
+            </div>
+        </div>
+
+        <div id="liveCallModal" class="modal live-call-modal">
+            <div class="modal-content live-call-content">
+                <div class="call-header">
+                    <div class="call-status">
+                        <span class="call-indicator"></span>
+                        <span id="callStatusText">通话中...</span>
+                    </div>
+                    <div class="call-timer">
+                        <span>⏱️ </span>
+                        <span id="callTimer">00:00</span>
+                    </div>
+                </div>
+                
+                <div class="caller-info">
+                    <div class="caller-avatar" id="callerAvatar">👤</div>
+                    <div class="caller-details">
+                        <h3 id="callerName">未知来电</h3>
+                        <p id="callerDistrict">来自: 未知区域</p>
+                        <div class="caller-mood">
+                            <span>情绪:</span>
+                            <div class="mood-bar-wrap">
+                                <div class="mood-bar" id="callerMoodBar"></div>
+                            </div>
+                            <span id="callerMoodText">稳定</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="call-content" id="callContent">
+                    <div class="call-dialogue" id="callDialogue"></div>
+                </div>
+
+                <div class="interruption-alert" id="interruptionAlert" style="display:none;">
+                    <span id="interruptionIcon">⚠️</span>
+                    <span id="interruptionText">信号干扰...</span>
+                </div>
+
+                <div class="call-actions" id="callActions">
+                    <button class="call-btn btn-comfort" data-action="comfort">
+                        <span>😌</span>
+                        <span>安抚</span>
+                    </button>
+                    <button class="call-btn btn-question" data-action="question">
+                        <span>❓</span>
+                        <span>追问</span>
+                    </button>
+                    <button class="call-btn btn-broadcast" data-action="broadcast">
+                        <span>📢</span>
+                        <span>公开转播</span>
+                    </button>
+                    <button class="call-btn btn-private" data-action="private">
+                        <span>🔒</span>
+                        <span>转入私聊</span>
+                    </button>
+                    <button class="call-btn btn-hangup" data-action="hangup">
+                        <span>📴</span>
+                        <span>切断</span>
+                    </button>
+                </div>
+
+                <div class="call-end" id="callEnd" style="display:none;">
+                    <h3 id="callEndTitle">通话结束</h3>
+                    <p id="callEndSummary">通话已结束</p>
+                    <div id="callEndEffects" class="modal-effects"></div>
+                    <button id="closeCallBtn" class="btn btn-primary">确定</button>
+                </div>
             </div>
         </div>
     </div>

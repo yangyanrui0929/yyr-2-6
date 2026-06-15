@@ -51,7 +51,15 @@ class UndergroundRadioGame {
                 broadcastDone: false,
                 qaDone: 0,
                 repairDone: [],
-                rumorSuppressDone: []
+                rumorSuppressDone: [],
+                liveLineDone: 0
+            },
+            liveLine: {
+                maxDaily: 3,
+                currentCall: null,
+                callRecords: [],
+                isPrivate: false,
+                isBroadcasting: false
             },
             gameOver: false
         };
@@ -150,6 +158,16 @@ class UndergroundRadioGame {
         });
 
         document.getElementById('modalCloseBtn').addEventListener('click', () => this.closeModal());
+
+        document.getElementById('startLiveLineBtn').addEventListener('click', () => this.startLiveCall());
+        document.getElementById('closeCallBtn').addEventListener('click', () => this.closeCallModal());
+        
+        document.querySelectorAll('.call-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const action = e.currentTarget.dataset.action;
+                this.handleCallAction(action);
+            });
+        });
     }
 
     switchTab(tabName) {
@@ -161,6 +179,9 @@ class UndergroundRadioGame {
 
         if (tabName === 'qa' && !this.gameState.currentQuestion) {
             this.generateQuestion();
+        }
+        if (tabName === 'liveline') {
+            this.renderLiveLine();
         }
     }
 
@@ -175,6 +196,7 @@ class UndergroundRadioGame {
         this.renderRumors();
         this.renderSettlements();
         this.renderThresholds();
+        this.renderLiveLine();
     }
 
     renderStatus() {
@@ -785,8 +807,12 @@ class UndergroundRadioGame {
             broadcastDone: false,
             qaDone: 0,
             repairDone: [],
-            rumorSuppressDone: []
+            rumorSuppressDone: [],
+            liveLineDone: 0
         };
+        this.gameState.liveLine.currentCall = null;
+        this.gameState.liveLine.isPrivate = false;
+        this.gameState.liveLine.isBroadcasting = false;
 
         this.generateDailyRumors();
 
@@ -852,5 +878,498 @@ class UndergroundRadioGame {
         this.gameState.gameOver = true;
         this.showEvent(`游戏结束 - ${title}`, message + `\n你坚持了 ${this.gameState.day} 天。`, []);
         document.getElementById('endDayBtn').disabled = true;
+    }
+
+    renderLiveLine() {
+        const remaining = this.gameState.liveLine.maxDaily - this.gameState.todayActions.liveLineDone;
+        document.getElementById('liveLineCount').textContent = remaining;
+        
+        const btn = document.getElementById('startLiveLineBtn');
+        btn.disabled = remaining <= 0 || this.gameState.status.power < 10;
+        
+        if (remaining <= 0) {
+            btn.textContent = '今日连线次数已用完';
+        } else if (this.gameState.status.power < 10) {
+            btn.textContent = '⚡ 电力不足';
+        } else {
+            btn.textContent = '📞 接通热线';
+        }
+        
+        this.renderLiveLineRecords();
+    }
+
+    renderLiveLineRecords() {
+        const container = document.getElementById('liveLineRecords');
+        const records = this.gameState.liveLine.callRecords;
+        
+        if (records.length === 0) {
+            container.innerHTML = '<p class="empty-hint">暂无连线记录</p>';
+            return;
+        }
+        
+        container.innerHTML = '';
+        records.slice().reverse().forEach(record => {
+            const item = document.createElement('div');
+            item.className = 'record-item';
+            
+            let resultClass = 'record-good';
+            if (record.result === 'bad') resultClass = 'record-bad';
+            else if (record.result === 'neutral') resultClass = 'record-neutral';
+            
+            const district = this.gameState.districts.find(d => d.id === record.district);
+            const districtName = district ? district.name : '未知区域';
+            
+            item.innerHTML = `
+                <div class="record-header">
+                    <span class="record-caller">${record.callerAvatar} ${record.callerName}</span>
+                    <span class="record-district">📍 ${districtName}</span>
+                    <span class="record-day">第${record.day}天</span>
+                </div>
+                <div class="record-summary ${resultClass}">${record.summary}</div>
+                <div class="record-detail">${record.detail}</div>
+                <div class="record-duration">⏱️ ${Math.floor(record.duration / 60)}分${record.duration % 60}秒</div>
+            `;
+            container.appendChild(item);
+        });
+    }
+
+    startLiveCall() {
+        const remaining = this.gameState.liveLine.maxDaily - this.gameState.todayActions.liveLineDone;
+        if (remaining <= 0) {
+            this.showEvent('无法连线', '今日连线次数已用完，请明日再来。', []);
+            return;
+        }
+        if (this.gameState.status.power < 10) {
+            this.showEvent('电力不足', '电量不足，无法接通热线！', [{ text: '⚡电量不足', type: 'negative' }]);
+            return;
+        }
+        
+        const caller = this.getRandomCaller();
+        if (!caller) {
+            this.showEvent('线路繁忙', '目前没有居民来电，请稍后再试。', []);
+            return;
+        }
+        
+        this.gameState.liveLine.currentCall = {
+            caller: caller,
+            currentNode: 'start',
+            startTime: Date.now(),
+            timerInterval: null,
+            seconds: 0,
+            panic: caller.baseMood,
+            dialogueHistory: [],
+            isPrivate: false,
+            isBroadcasting: false,
+            powerDrainInterval: null
+        };
+        
+        this.gameState.status.power -= 10;
+        this.gameState.status.fatigue += 5;
+        
+        this.openCallModal();
+        this.startCallTimer();
+        this.startPowerDrain();
+        this.renderCallerInfo();
+        this.processNode('start');
+    }
+
+    getRandomCaller() {
+        const available = GameData.callers.filter(c => {
+            const recent = this.gameState.liveLine.callRecords.filter(r => r.callerId === c.id && r.day === this.gameState.day);
+            return recent.length === 0;
+        });
+        
+        if (available.length === 0) return null;
+        return available[Math.floor(Math.random() * available.length)];
+    }
+
+    openCallModal() {
+        document.getElementById('liveCallModal').classList.add('active');
+        document.getElementById('callEnd').style.display = 'none';
+        document.getElementById('callActions').style.display = 'grid';
+        document.getElementById('callDialogue').innerHTML = '';
+        document.getElementById('interruptionAlert').style.display = 'none';
+        
+        const call = this.gameState.liveLine.currentCall;
+        document.getElementById('callStatusText').textContent = call.isBroadcasting ? '📢 公开转播中' : '通话中...';
+        
+        const indicator = document.querySelector('.call-indicator');
+        indicator.classList.add('active');
+    }
+
+    closeCallModal() {
+        document.getElementById('liveCallModal').classList.remove('active');
+        const call = this.gameState.liveLine.currentCall;
+        if (call) {
+            if (call.timerInterval) clearInterval(call.timerInterval);
+            if (call.powerDrainInterval) clearInterval(call.powerDrainInterval);
+        }
+        const indicator = document.querySelector('.call-indicator');
+        indicator.classList.remove('active');
+    }
+
+    startCallTimer() {
+        const call = this.gameState.liveLine.currentCall;
+        const timerEl = document.getElementById('callTimer');
+        
+        call.timerInterval = setInterval(() => {
+            call.seconds++;
+            const mins = Math.floor(call.seconds / 60);
+            const secs = call.seconds % 60;
+            timerEl.textContent = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+            
+            if (call.seconds % 30 === 0) {
+                call.panic = Math.min(100, call.panic + 3);
+                this.updateMoodDisplay();
+            }
+            
+            if (call.seconds > 60 && call.panic > 70 && Math.random() < 0.15) {
+                this.triggerRandomInterruption();
+            }
+            
+            if (call.panic >= 100) {
+                this.handleCallerHangup();
+            }
+        }, 1000);
+    }
+
+    startPowerDrain() {
+        const call = this.gameState.liveLine.currentCall;
+        call.powerDrainInterval = setInterval(() => {
+            this.gameState.status.power = Math.max(0, this.gameState.status.power - 1);
+            this.renderStatus();
+            
+            if (this.gameState.status.power <= 0) {
+                this.handlePowerOutage();
+            }
+        }, 15000);
+    }
+
+    renderCallerInfo() {
+        const call = this.gameState.liveLine.currentCall;
+        const caller = call.caller;
+        
+        document.getElementById('callerAvatar').textContent = caller.avatar;
+        document.getElementById('callerName').textContent = caller.name;
+        
+        const district = this.gameState.districts.find(d => d.id === caller.district);
+        document.getElementById('callerDistrict').textContent = `来自: ${district ? district.name : '未知区域'}`;
+        
+        this.updateMoodDisplay();
+    }
+
+    updateMoodDisplay() {
+        const call = this.gameState.liveLine.currentCall;
+        const panic = call.panic;
+        
+        const bar = document.getElementById('callerMoodBar');
+        const text = document.getElementById('callerMoodText');
+        
+        bar.style.width = (100 - panic) + '%';
+        
+        if (panic < 30) {
+            bar.style.background = 'linear-gradient(90deg, #2ecc71, #27ae60)';
+            text.textContent = '平静';
+            text.style.color = '#2ecc71';
+        } else if (panic < 60) {
+            bar.style.background = 'linear-gradient(90deg, #f39c12, #e67e22)';
+            text.textContent = '紧张';
+            text.style.color = '#f39c12';
+        } else if (panic < 80) {
+            bar.style.background = 'linear-gradient(90deg, #e67e22, #d35400)';
+            text.textContent = '恐慌';
+            text.style.color = '#e67e22';
+        } else {
+            bar.style.background = 'linear-gradient(90deg, #e74c3c, #c0392b)';
+            text.textContent = '崩溃';
+            text.style.color = '#e74c3c';
+        }
+        
+        this.updateActionButtons();
+    }
+
+    updateActionButtons() {
+        const call = this.gameState.liveLine.currentCall;
+        const node = call.caller.dialogueTree[call.currentNode];
+        
+        document.querySelectorAll('.call-btn').forEach(btn => {
+            const action = btn.dataset.action;
+            const available = node && node.branches && node.branches[action];
+            btn.style.opacity = available ? '1' : '0.5';
+            btn.style.cursor = available ? 'pointer' : 'not-allowed';
+            btn.disabled = !available;
+        });
+    }
+
+    processNode(nodeId) {
+        const call = this.gameState.liveLine.currentCall;
+        const caller = call.caller;
+        const node = caller.dialogueTree[nodeId];
+        
+        if (!node) {
+            console.error('Node not found:', nodeId);
+            return;
+        }
+        
+        call.currentNode = nodeId;
+        
+        if (node.emotionChange) {
+            if (node.emotionChange.panic) {
+                call.panic = Math.max(0, Math.min(100, call.panic + node.emotionChange.panic));
+            }
+            this.updateMoodDisplay();
+        }
+        
+        if (node.text) {
+            this.addDialogue(node.text, 'caller');
+        }
+        
+        if (node.interruption) {
+            setTimeout(() => {
+                this.showInterruption(node.interruption);
+            }, 800);
+        }
+        
+        if (node.isEnd) {
+            setTimeout(() => {
+                this.endCall(node.result);
+            }, 1500);
+            return;
+        }
+        
+        this.updateActionButtons();
+    }
+
+    handleCallAction(action) {
+        const call = this.gameState.liveLine.currentCall;
+        if (!call) return;
+        
+        const node = call.caller.dialogueTree[call.currentNode];
+        if (!node || !node.branches || !node.branches[action]) {
+            return;
+        }
+        
+        const branch = node.branches[action];
+        
+        if (action === 'hangup') {
+            if (branch.text) {
+                this.addDialogue(branch.text, 'player');
+            }
+            this.addDialogue('（你挂断了电话）', 'system');
+            
+            if (branch.emotionChange) {
+                if (branch.emotionChange.panic) {
+                    call.panic = Math.max(0, Math.min(100, call.panic + branch.emotionChange.panic));
+                }
+                this.updateMoodDisplay();
+            }
+            
+            setTimeout(() => {
+                const nextNode = call.caller.dialogueTree[branch.next];
+                if (nextNode && nextNode.isEnd) {
+                    this.endCall(nextNode.result);
+                } else {
+                    this.endCall({
+                        summary: '你主动切断了通话',
+                        effects: { morale: -5, trust: -10, fatigue: 5 },
+                        districtEffects: { [call.caller.district]: -8 },
+                        record: `${call.caller.name}来电，被你主动切断。`
+                    });
+                }
+            }, 1000);
+            return;
+        }
+        
+        if (action === 'broadcast') {
+            call.isBroadcasting = true;
+            document.getElementById('callStatusText').textContent = '📢 公开转播中';
+            this.gameState.status.power -= 3;
+            this.renderStatus();
+        } else if (action === 'private') {
+            call.isPrivate = true;
+            call.isBroadcasting = false;
+            document.getElementById('callStatusText').textContent = '🔒 私聊中';
+        }
+        
+        if (branch.text) {
+            this.addDialogue(branch.text, 'player');
+        }
+        
+        setTimeout(() => {
+            if (branch.response) {
+                this.addDialogue(branch.response, 'caller');
+            }
+            
+            if (branch.emotionChange) {
+                if (branch.emotionChange.panic) {
+                    call.panic = Math.max(0, Math.min(100, call.panic + branch.emotionChange.panic));
+                }
+                this.updateMoodDisplay();
+            }
+            
+            if (branch.next) {
+                setTimeout(() => {
+                    this.processNode(branch.next);
+                }, 800);
+            }
+        }, 600);
+    }
+
+    addDialogue(text, speaker) {
+        const container = document.getElementById('callDialogue');
+        const msg = document.createElement('div');
+        msg.className = `dialogue-msg msg-${speaker}`;
+        msg.innerHTML = `<span class="msg-speaker">${speaker === 'player' ? '你' : speaker === 'caller' ? '来电者' : '系统'}</span><span class="msg-text">${text}</span>`;
+        container.appendChild(msg);
+        container.scrollTop = container.scrollHeight;
+        
+        const call = this.gameState.liveLine.currentCall;
+        call.dialogueHistory.push({
+            speaker: speaker,
+            text: text,
+            time: call.seconds
+        });
+    }
+
+    showInterruption(interruption) {
+        const call = this.gameState.liveLine.currentCall;
+        const alert = document.getElementById('interruptionAlert');
+        const icon = document.getElementById('interruptionIcon');
+        const text = document.getElementById('interruptionText');
+        
+        const type = GameData.interruptionTypes[interruption.type];
+        const messages = type ? type.messages : ['发生干扰...'];
+        const randomMsg = messages[Math.floor(Math.random() * messages.length)];
+        
+        icon.textContent = type ? type.icon : '⚠️';
+        text.textContent = interruption.text || randomMsg;
+        
+        alert.style.display = 'flex';
+        alert.classList.add('show');
+        
+        this.addDialogue(interruption.text || randomMsg, 'system');
+        
+        if (interruption.emotionChange && interruption.emotionChange.panic) {
+            call.panic = Math.max(0, Math.min(100, call.panic + interruption.emotionChange.panic));
+            this.updateMoodDisplay();
+        }
+        
+        setTimeout(() => {
+            alert.classList.remove('show');
+            setTimeout(() => {
+                alert.style.display = 'none';
+            }, 300);
+        }, 3000);
+    }
+
+    triggerRandomInterruption() {
+        const types = ['panic', 'signal', 'other_voice'];
+        const randomType = types[Math.floor(Math.random() * types.length)];
+        const typeData = GameData.interruptionTypes[randomType];
+        const randomMsg = typeData.messages[Math.floor(Math.random() * typeData.messages.length)];
+        
+        this.showInterruption({
+            type: randomType,
+            text: randomMsg,
+            emotionChange: { panic: 15 }
+        });
+    }
+
+    handleCallerHangup() {
+        const call = this.gameState.liveLine.currentCall;
+        this.addDialogue('（来电者情绪崩溃，挂断了电话）', 'system');
+        
+        setTimeout(() => {
+            this.endCall({
+                summary: '来电者情绪崩溃，挂断电话',
+                effects: { morale: -10, trust: -15, fatigue: 10 },
+                districtEffects: { [call.caller.district]: -12 },
+                record: `${call.caller.name}来电，因情绪崩溃挂断。`
+            });
+        }, 1500);
+    }
+
+    handlePowerOutage() {
+        this.addDialogue('（电力耗尽，通话被强制切断）', 'system');
+        
+        const call = this.gameState.liveLine.currentCall;
+        setTimeout(() => {
+            this.endCall({
+                summary: '电力耗尽，通话被切断',
+                effects: { morale: -5, trust: -10, fatigue: 8 },
+                districtEffects: { [call.caller.district]: -5 },
+                record: `${call.caller.name}来电，因电力耗尽被切断。`
+            });
+        }, 1500);
+    }
+
+    endCall(result) {
+        const call = this.gameState.liveLine.currentCall;
+        
+        if (call.timerInterval) clearInterval(call.timerInterval);
+        if (call.powerDrainInterval) clearInterval(call.powerDrainInterval);
+        
+        const indicator = document.querySelector('.call-indicator');
+        indicator.classList.remove('active');
+        
+        document.getElementById('callActions').style.display = 'none';
+        document.getElementById('callEnd').style.display = 'block';
+        
+        document.getElementById('callEndTitle').textContent = '通话结束';
+        document.getElementById('callEndSummary').textContent = result.summary;
+        
+        this.applyEffects(result.effects);
+        if (result.districtEffects) {
+            Object.entries(result.districtEffects).forEach(([districtId, value]) => {
+                const district = this.gameState.districts.find(d => d.id === districtId);
+                if (district) {
+                    district.trust = Math.max(0, Math.min(100, district.trust + value));
+                }
+            });
+        }
+        
+        let resultType = 'neutral';
+        const totalTrust = Object.values(result.districtEffects || {}).reduce((a, b) => a + b, 0);
+        if (totalTrust > 10) resultType = 'good';
+        else if (totalTrust < -10) resultType = 'bad';
+        
+        this.gameState.liveLine.callRecords.push({
+            callerId: call.caller.id,
+            callerName: call.caller.name,
+            callerAvatar: call.caller.avatar,
+            district: call.caller.district,
+            day: this.gameState.day,
+            duration: call.seconds,
+            summary: result.summary,
+            detail: result.record,
+            result: resultType,
+            effects: result.effects,
+            districtEffects: result.districtEffects
+        });
+        
+        this.gameState.todayActions.liveLineDone++;
+        
+        let effectsHtml = '';
+        Object.entries(result.effects).forEach(([stat, value]) => {
+            if (value !== 0) {
+                const className = value > 0 ? 'positive' : 'negative';
+                const sign = value > 0 ? '+' : '';
+                effectsHtml += `<span class="effect-tag ${className}">${this.getStatName(stat)} ${sign}${value}</span>`;
+            }
+        });
+        if (result.districtEffects) {
+            Object.entries(result.districtEffects).forEach(([districtId, value]) => {
+                if (value !== 0) {
+                    const district = this.gameState.districts.find(d => d.id === districtId);
+                    const className = value > 0 ? 'positive' : 'negative';
+                    const sign = value > 0 ? '+' : '';
+                    effectsHtml += `<span class="effect-tag ${className}">📍 ${district ? district.name : districtId}信任 ${sign}${value}</span>`;
+                }
+            });
+        }
+        
+        document.getElementById('callEndEffects').innerHTML = effectsHtml;
+        
+        this.renderAll();
     }
 }
