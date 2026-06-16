@@ -113,13 +113,45 @@ class UndergroundRadioGame {
         if (saved) {
             try {
                 this.gameState = JSON.parse(saved);
+                this.migrateGameState();
                 this.showEvent('读取存档', '成功读取游戏存档！', []);
             } catch (e) {
                 this.gameState = this.getDefaultState();
+                this.generateDailyRumors();
             }
         } else {
             this.gameState = this.getDefaultState();
             this.generateDailyRumors();
+        }
+    }
+
+    migrateGameState() {
+        const defaultState = this.getDefaultState();
+        
+        if (!this.gameState.liveLine) {
+            this.gameState.liveLine = defaultState.liveLine;
+        } else {
+            if (this.gameState.liveLine.maxDaily === undefined) {
+                this.gameState.liveLine.maxDaily = 3;
+            }
+            if (!this.gameState.liveLine.callRecords) {
+                this.gameState.liveLine.callRecords = [];
+            }
+            if (!this.gameState.liveLine.currentCall) {
+                this.gameState.liveLine.currentCall = null;
+            }
+            if (this.gameState.liveLine.isPrivate === undefined) {
+                this.gameState.liveLine.isPrivate = false;
+            }
+            if (this.gameState.liveLine.isBroadcasting === undefined) {
+                this.gameState.liveLine.isBroadcasting = false;
+            }
+        }
+        
+        if (!this.gameState.todayActions) {
+            this.gameState.todayActions = defaultState.todayActions;
+        } else if (this.gameState.todayActions.liveLineDone === undefined) {
+            this.gameState.todayActions.liveLineDone = 0;
         }
     }
 
@@ -810,9 +842,12 @@ class UndergroundRadioGame {
             rumorSuppressDone: [],
             liveLineDone: 0
         };
-        this.gameState.liveLine.currentCall = null;
-        this.gameState.liveLine.isPrivate = false;
-        this.gameState.liveLine.isBroadcasting = false;
+        
+        if (this.gameState.liveLine) {
+            this.gameState.liveLine.currentCall = null;
+            this.gameState.liveLine.isPrivate = false;
+            this.gameState.liveLine.isBroadcasting = false;
+        }
 
         this.generateDailyRumors();
 
@@ -881,6 +916,10 @@ class UndergroundRadioGame {
     }
 
     renderLiveLine() {
+        if (!this.gameState.liveLine) {
+            this.migrateGameState();
+        }
+        
         const remaining = this.gameState.liveLine.maxDaily - this.gameState.todayActions.liveLineDone;
         document.getElementById('liveLineCount').textContent = remaining;
         
@@ -900,6 +939,12 @@ class UndergroundRadioGame {
 
     renderLiveLineRecords() {
         const container = document.getElementById('liveLineRecords');
+        
+        if (!this.gameState.liveLine || !this.gameState.liveLine.callRecords) {
+            container.innerHTML = '<p class="empty-hint">暂无连线记录</p>';
+            return;
+        }
+        
         const records = this.gameState.liveLine.callRecords;
         
         if (records.length === 0) {
@@ -934,6 +979,14 @@ class UndergroundRadioGame {
     }
 
     startLiveCall() {
+        if (!this.gameState.liveLine) {
+            this.migrateGameState();
+        }
+        
+        if (!this.gameState.todayActions) {
+            this.gameState.todayActions = this.getDefaultState().todayActions;
+        }
+        
         const remaining = this.gameState.liveLine.maxDaily - this.gameState.todayActions.liveLineDone;
         if (remaining <= 0) {
             this.showEvent('无法连线', '今日连线次数已用完，请明日再来。', []);
@@ -1090,14 +1143,25 @@ class UndergroundRadioGame {
 
     updateActionButtons() {
         const call = this.gameState.liveLine.currentCall;
-        const node = call.caller.dialogueTree[call.currentNode];
+        if (!call) return;
         
         document.querySelectorAll('.call-btn').forEach(btn => {
             const action = btn.dataset.action;
-            const available = node && node.branches && node.branches[action];
-            btn.style.opacity = available ? '1' : '0.5';
-            btn.style.cursor = available ? 'pointer' : 'not-allowed';
-            btn.disabled = !available;
+            btn.disabled = false;
+            btn.style.opacity = '1';
+            btn.style.cursor = 'pointer';
+            
+            if (action === 'broadcast' && call.isBroadcasting) {
+                btn.classList.add('active-mode');
+            } else {
+                btn.classList.remove('active-mode');
+            }
+            
+            if (action === 'private' && call.isPrivate) {
+                btn.classList.add('active-mode');
+            } else {
+                btn.classList.remove('active-mode');
+            }
         });
     }
 
@@ -1145,51 +1209,45 @@ class UndergroundRadioGame {
         if (!call) return;
         
         const node = call.caller.dialogueTree[call.currentNode];
-        if (!node || !node.branches || !node.branches[action]) {
-            return;
-        }
-        
-        const branch = node.branches[action];
+        const hasBranch = node && node.branches && node.branches[action];
+        const branch = hasBranch ? node.branches[action] : null;
         
         if (action === 'hangup') {
-            if (branch.text) {
-                this.addDialogue(branch.text, 'player');
-            }
-            this.addDialogue('（你挂断了电话）', 'system');
-            
-            if (branch.emotionChange) {
-                if (branch.emotionChange.panic) {
-                    call.panic = Math.max(0, Math.min(100, call.panic + branch.emotionChange.panic));
-                }
-                this.updateMoodDisplay();
-            }
-            
-            setTimeout(() => {
-                const nextNode = call.caller.dialogueTree[branch.next];
-                if (nextNode && nextNode.isEnd) {
-                    this.endCall(nextNode.result);
-                } else {
-                    this.endCall({
-                        summary: '你主动切断了通话',
-                        effects: { morale: -5, trust: -10, fatigue: 5 },
-                        districtEffects: { [call.caller.district]: -8 },
-                        record: `${call.caller.name}来电，被你主动切断。`
-                    });
-                }
-            }, 1000);
+            this.handleHangup(branch);
             return;
         }
         
         if (action === 'broadcast') {
+            if (call.isBroadcasting) {
+                this.addDialogue('（已经在公开转播中）', 'system');
+                return;
+            }
             call.isBroadcasting = true;
+            call.isPrivate = false;
             document.getElementById('callStatusText').textContent = '📢 公开转播中';
             this.gameState.status.power -= 3;
             this.renderStatus();
         } else if (action === 'private') {
+            if (call.isPrivate) {
+                this.addDialogue('（已经在私聊模式）', 'system');
+                return;
+            }
             call.isPrivate = true;
             call.isBroadcasting = false;
             document.getElementById('callStatusText').textContent = '🔒 私聊中';
         }
+        
+        this.updateActionButtons();
+        
+        if (hasBranch) {
+            this.processBranch(branch, action);
+        } else {
+            this.processGenericAction(action);
+        }
+    }
+    
+    processBranch(branch, action) {
+        const call = this.gameState.liveLine.currentCall;
         
         if (branch.text) {
             this.addDialogue(branch.text, 'player');
@@ -1213,6 +1271,118 @@ class UndergroundRadioGame {
                 }, 800);
             }
         }, 600);
+    }
+    
+    processGenericAction(action) {
+        const call = this.gameState.liveLine.currentCall;
+        let playerText = '';
+        let callerResponse = '';
+        let panicChange = 0;
+        let trustChange = 0;
+        
+        switch (action) {
+            case 'comfort':
+                const comfortLines = [
+                    '请您冷静一下，慢慢说，我们会尽力帮助您的。',
+                    '您别着急，先深呼吸，我们一起想办法。',
+                    '我理解您的感受，这种时候确实很难熬，但请相信一切都会好起来的。',
+                    '您不是一个人，我们都在，您慢慢说。'
+                ];
+                playerText = comfortLines[Math.floor(Math.random() * comfortLines.length)];
+                panicChange = -8;
+                trustChange = 5;
+                callerResponse = '（情绪稍微稳定了一些）谢谢...';
+                break;
+                
+            case 'question':
+                const questionLines = [
+                    '您能再详细说一说吗？这对我们很重要。',
+                    '还有什么其他情况需要告诉我们吗？',
+                    '您能确认一下刚才说的信息吗？',
+                    '这件事是什么时候发生的？还有其他人在场吗？'
+                ];
+                playerText = questionLines[Math.floor(Math.random() * questionLines.length)];
+                panicChange = 5;
+                trustChange = -2;
+                callerResponse = '嗯...让我想想...（稍微犹豫了一下）';
+                break;
+                
+            case 'broadcast':
+                playerText = '各位听众，现在我们正在接听一位居民的来电，让我们一起听听他的情况。';
+                panicChange = call.isBroadcasting ? 15 : 0;
+                trustChange = call.isBroadcasting ? -5 : 0;
+                if (call.isBroadcasting) {
+                    callerResponse = '等等...你在广播我们的对话？';
+                } else {
+                    callerResponse = '（沉默片刻）...好吧。';
+                }
+                break;
+                
+            case 'private':
+                playerText = '好的，我们现在转入私聊了，您可以放心地说。';
+                panicChange = -10;
+                trustChange = 8;
+                callerResponse = '（松了口气）谢谢...这样我就放心多了。';
+                break;
+        }
+        
+        if (playerText) {
+            this.addDialogue(playerText, 'player');
+        }
+        
+        setTimeout(() => {
+            if (callerResponse) {
+                this.addDialogue(callerResponse, 'caller');
+            }
+            
+            if (panicChange !== 0) {
+                call.panic = Math.max(0, Math.min(100, call.panic + panicChange));
+            }
+            this.updateMoodDisplay();
+            
+            if (trustChange !== 0) {
+                const district = this.gameState.districts.find(d => d.id === call.caller.district);
+                if (district) {
+                    district.trust = Math.max(0, Math.min(100, district.trust + trustChange));
+                }
+            }
+            
+            this.updateActionButtons();
+        }, 800);
+    }
+    
+    handleHangup(branch) {
+        const call = this.gameState.liveLine.currentCall;
+        
+        if (branch && branch.text) {
+            this.addDialogue(branch.text, 'player');
+        } else {
+            this.addDialogue('（你切断了通话）', 'system');
+        }
+        
+        if (branch && branch.emotionChange) {
+            if (branch.emotionChange.panic) {
+                call.panic = Math.max(0, Math.min(100, call.panic + branch.emotionChange.panic));
+            }
+            this.updateMoodDisplay();
+        }
+        
+        setTimeout(() => {
+            if (branch && branch.next) {
+                const nextNode = call.caller.dialogueTree[branch.next];
+                if (nextNode && nextNode.isEnd) {
+                    this.endCall(nextNode.result);
+                    return;
+                }
+            }
+            
+            this.endCall({
+                summary: '你主动切断了通话',
+                effects: { morale: -5, trust: -8, fatigue: 5 },
+                districtEffects: { [call.caller.district]: -6 },
+                record: `${call.caller.name}来电，被你主动切断。`
+            });
+        }, 1000);
     }
 
     addDialogue(text, speaker) {

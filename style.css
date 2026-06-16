@@ -1302,6 +1302,27 @@ body {
     box-shadow: 0 4px 15px rgba(231, 76, 60, 0.3);
 }
 
+.call-btn.active-mode {
+    animation: mode-pulse 1.5s ease-in-out infinite;
+}
+
+.call-btn.active-mode.btn-broadcast {
+    background: rgba(243, 156, 18, 0.4);
+    box-shadow: 0 0 20px rgba(243, 156, 18, 0.5);
+    border-color: #f1c40f;
+}
+
+.call-btn.active-mode.btn-private {
+    background: rgba(155, 89, 182, 0.4);
+    box-shadow: 0 0 20px rgba(155, 89, 182, 0.5);
+    border-color: #a569bd;
+}
+
+@keyframes mode-pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.03); }
+}
+
 .call-end {
     text-align: center;
     padding: 30px 25px;
